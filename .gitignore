@@ -2,3 +2,4 @@
 crawler/outputs/
 crawler/.didadex_config_*.json
 crawler/.didadex_runner_*.py
+crawler/tutorial-web-crawling.ipynb

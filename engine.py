@@ -457,6 +457,8 @@ class DidaDex(tk.Tk):
                 self.pbar['value'] = min(98, max(self.pbar['value'], float(mib)/float(target)*100))
         if line.startswith('EXPORT:'):
             self.step.set('Export abgeschlossen – gefilterte crawl.jsonl erstellt')
+        if line.startswith('DOCUMENTS:'):
+            self.step.set('Export abgeschlossen – crawl.jsonl und documents.jsonl erstellt')
 
     def open_output(self):
         name = self.run_name.get().strip()

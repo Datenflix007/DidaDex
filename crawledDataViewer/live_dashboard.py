@@ -28,7 +28,8 @@ def _blank_snapshot(run: Path) -> dict:
             'queued': 0, 'running': 0, 'blocked': 0, 'errors': 0,
             'discovered': 0, 'hosts': 0, 'seeds': 0, 'seed_rounds': 0,
             'corpus_bytes': None, 'depth_max': 0, 'material_links': 0,
-            'document_types': [], 'cells': [], 'pending': not (run / 'crawler_state.sqlite').exists()}
+            'crawl_rate': None, 'document_types': [], 'cells': [],
+            'pending': not (run / 'crawler_state.sqlite').exists()}
 
 
 def read_snapshot(run: Path) -> dict:
@@ -96,6 +97,9 @@ def read_snapshot(run: Path) -> dict:
             count = live.get('document_bytes')
             if isinstance(count, int) and count >= 0:
                 result['corpus_bytes'] = count
+            rate = live.get('crawl_rate')
+            if isinstance(rate, dict):
+                result['crawl_rate'] = rate
             result['updated_at'] = str(live.get('updated_at', ''))
     except (OSError, ValueError, TypeError):
         pass
@@ -133,6 +137,10 @@ def html_report(snapshot: dict) -> str:
              f'{snapshot.get("queued", 0):,} offen · '
              f'{snapshot.get("errors", 0):,} Fehler · '
              f'{snapshot.get("hosts", 0):,} Hosts')
+    rate = snapshot.get('crawl_rate') or {}
+    if isinstance(rate, dict) and 'urls_per_hour' in rate:
+        stats += (f' · aktuell {float(rate.get("urls_per_hour", 0)):.1f} URLs/h'
+                  f' · {float(rate.get("corpus_mib_per_hour", 0)):.3f} MiB/h Korpus')
     body = '\n'.join(cells) if cells else '<tr><td colspan="12">Noch keine Tiefenstatistik verfügbar.</td></tr>'
     return '''<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta http-equiv="refresh" content="6"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -416,10 +424,19 @@ class LiveDashboard(ttk.Frame):
         size = data.get('corpus_bytes')
         self.tiles['corpus'].set(f'{size / 1024**2:.2f} MiB' if size is not None else '–')
         top = ', '.join(f'{name}: {fmt(count)}' for name, count in data.get('document_types', [])[:4])
+        rate = data.get('crawl_rate') or {}
+        rate_text = ''
+        if isinstance(rate, dict) and 'urls_per_hour' in rate:
+            window = float(rate.get('window_seconds', 0))
+            phase = (rate.get('dominant_measured_phase') or {}).get('label', '–')
+            rate_text = (f'\nAktuell ({window:.0f} s): {float(rate.get("urls_per_hour", 0)):.1f} URLs/h · '
+                         f'{float(rate.get("corpus_mib_per_hour", 0)):.3f} MiB/h Korpus · '
+                         f'{float(rate.get("download_mib_per_hour", 0)):.3f} MiB/h gelesen · '
+                         f'größter gemessener Anteil: {phase}')
         self.subtext.set(f'{fmt(data["discovered"])} URLs entdeckt · '
                          f'{fmt(data["blocked"])} blockiert · '
                          f'{fmt(data["hosts"])} Hosts · '
                          f'{fmt(data["seed_rounds"])} Seed-Runden · '
                          f'{fmt(data["material_links"])} Materiallinks'
-                         + (f'\nDokumenttypen: {top}' if top else ''))
+                         + (f'\nDokumenttypen: {top}' if top else '') + rate_text)
         self.chart.render(data)

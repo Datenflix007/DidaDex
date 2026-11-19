@@ -11,6 +11,7 @@ import json
 import threading
 import time
 import traceback
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +19,7 @@ CRAWLER_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = CRAWLER_DIR / "config"
 MAX_RUNTIME_HOURS = 60
 MAX_RUNTIME_MINUTES = MAX_RUNTIME_HOURS * 60
+DEFAULT_CRAWL_RATE_INTERVAL_SECONDS = 60
 DEFAULT_PROFILES = {
     "TEST": dict(max_pages=2500, runtime_minutes=10, max_depth=50,
                  workers=5, max_per_host=400, max_queue=40000, pages_per_seed_turn=15),
@@ -104,6 +106,10 @@ def _apply_runtime_config(raw: dict | None = None, stop_file: Path | None = None
         "DEPTH_HARD_LIMIT": int(_setting(raw, "DEPTH_HARD_LIMIT", default=200)),
         "DFS_DEPTH_STEP": int(_setting(raw, "dfs_depth_step", "DFS_DEPTH_STEP", default=5)),
         "DEPTH_HEATMAP_INTERVAL": int(_setting(raw, "DEPTH_HEATMAP_INTERVAL", default=30)),
+        "CRAWL_RATE_INTERVAL_SECONDS": int(_setting(
+            raw, "crawl_rate_interval_seconds", "CRAWL_RATE_INTERVAL_SECONDS",
+            default=DEFAULT_CRAWL_RATE_INTERVAL_SECONDS,
+        )),
         "FAIR_HOST_SCHEDULING": bool(_setting(raw, "FAIR_HOST_SCHEDULING", default=True)),
         "STORE_BINARY_MATERIALS": bool(_setting(raw, "STORE_BINARY_MATERIALS", default=False)),
         "STORE_CRAWL_EDGES": bool(_setting(raw, "STORE_CRAWL_EDGES", default=False)),
@@ -120,6 +126,8 @@ def _apply_runtime_config(raw: dict | None = None, stop_file: Path | None = None
         raise ValueError("DEPTH_SOFT_START muss kleiner als DEPTH_HARD_LIMIT sein.")
     if not 1 <= values["DFS_DEPTH_STEP"] <= 200:
         raise ValueError("DFS_DEPTH_STEP muss zwischen 1 und 200 liegen.")
+    if not 15 <= values["CRAWL_RATE_INTERVAL_SECONDS"] <= 3600:
+        raise ValueError("crawl_rate_interval_seconds muss zwischen 15 und 3600 liegen.")
     if not 1 <= profile["pages_per_seed_turn"] <= 1000:
         raise ValueError("pages_per_seed_turn muss zwischen 1 und 1000 liegen.")
     if not 1 <= profile["runtime_minutes"] <= MAX_RUNTIME_MINUTES:
@@ -211,6 +219,17 @@ from urllib.parse import urlsplit, urlunsplit, urljoin, parse_qsl, urlencode
 from xml.etree import ElementTree as ET
 import requests
 from bs4 import BeautifulSoup
+
+
+TIMING_PHASE_LABELS = {
+    'robots_seconds': 'robots.txt',
+    'wait_seconds': 'Host-Pause',
+    'read_seconds': 'Lesen/Netz',
+    'process_seconds': 'Verarbeiten',
+    'write_seconds': 'Schreiben/SQLite',
+    'other_seconds': 'sonstiger Overhead',
+}
+TIMING_PHASE_KEYS = tuple(TIMING_PHASE_LABELS)
 
 USER_AGENT = 'EducationalIRCrawler/1.0 (academic educational materials research; respects robots.txt)'
 TRACKING = {'fbclid','gclid','_ga','_gl','msclkid','ref_src'}
@@ -427,6 +446,13 @@ class TeachingCrawler:
         self.material_dir=self.dir/'materials';self.material_dir.mkdir(exist_ok=True)
         self.db=sqlite3.connect(self.dir/'crawler_state.sqlite',check_same_thread=False,timeout=40)
         self.db.execute('PRAGMA journal_mode=WAL');self.db.execute('PRAGMA busy_timeout=40000')
+        # Timing remains additive: existing crawl state and resumable frontier
+        # rows are untouched, while every process start receives its own session.
+        self.timing_session_id=uuid.uuid4().hex
+        self.timing_session_started_at=utc()
+        self._timing_session_closed=False
+        self._timing_local=threading.local()
+        self._timing_buffer=[]
         self.db.execute("""CREATE TABLE IF NOT EXISTS frontier (
             url TEXT PRIMARY KEY,kind TEXT,depth INTEGER,priority INTEGER,parent TEXT,
             inherited_license TEXT,status TEXT DEFAULT 'queued',error TEXT)""")
@@ -462,6 +488,30 @@ class TeachingCrawler:
         self.db.execute("""CREATE TABLE IF NOT EXISTS crawl_decisions (
             url TEXT PRIMARY KEY, host TEXT, depth INTEGER, decision TEXT, reason TEXT,
             subject_score INTEGER DEFAULT 0)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS crawl_timing_sessions (
+            session_id TEXT PRIMARY KEY, run_name TEXT NOT NULL, started_at TEXT NOT NULL,
+            ended_at TEXT, ended_elapsed_seconds REAL,
+            rate_interval_seconds INTEGER NOT NULL)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS crawl_timing_samples (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+            completed_at TEXT NOT NULL, elapsed_seconds REAL NOT NULL,
+            url TEXT NOT NULL, host TEXT NOT NULL, kind TEXT NOT NULL,
+            depth INTEGER NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            response_bytes INTEGER NOT NULL DEFAULT 0,
+            indexed_bytes INTEGER NOT NULL DEFAULT 0,
+            robots_seconds REAL NOT NULL DEFAULT 0,
+            wait_seconds REAL NOT NULL DEFAULT 0,
+            read_seconds REAL NOT NULL DEFAULT 0,
+            process_seconds REAL NOT NULL DEFAULT 0,
+            write_seconds REAL NOT NULL DEFAULT 0,
+            other_seconds REAL NOT NULL DEFAULT 0,
+            total_seconds REAL NOT NULL DEFAULT 0)""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS crawl_timing_samples_session_elapsed "
+                        "ON crawl_timing_samples(session_id,elapsed_seconds)")
+        self.db.execute("""INSERT OR IGNORE INTO crawl_timing_sessions
+            (session_id,run_name,started_at,rate_interval_seconds) VALUES (?,?,?,?)""",
+            (self.timing_session_id,RUN_NAME,self.timing_session_started_at,
+             CRAWL_RATE_INTERVAL_SECONDS))
         self.db.execute("UPDATE frontier SET status='queued' WHERE status='running'")
         self._prepare_seed_schedule(migrate=migrated_roots)
         self.requeued_legacy_redirects=0
@@ -600,6 +650,257 @@ class TeachingCrawler:
             line=f'[{datetime.now().strftime("%H:%M:%S")}] {message}'
             print(line,flush=True);self.log_file.write(line+'\n');self.log_file.flush()
 
+    def _active_timing_sample(self):
+        """Return the work-item timing owned by this worker thread, if any."""
+        return getattr(self._timing_local, 'sample', None)
+
+    def _add_timing_seconds(self, phase, seconds):
+        sample=self._active_timing_sample()
+        if sample is not None and phase in TIMING_PHASE_KEYS:
+            sample[phase]=sample.get(phase,0.0)+max(0.0,float(seconds or 0.0))
+
+    def _add_timing_value(self, key, value):
+        sample=self._active_timing_sample()
+        if sample is not None:
+            sample[key]=sample.get(key,0)+max(0,int(value or 0))
+
+    def _begin_timing_sample(self, url, kind, depth):
+        sample={'url':url,'host':urlsplit(url).hostname or '?','kind':kind,
+                'depth':int(depth),'started_at':time.monotonic(),
+                'response_bytes':0,'indexed_bytes':0,
+                'robots_seconds':0.0,'wait_seconds':0.0,'read_seconds':0.0,
+                'process_seconds':0.0,'write_seconds':0.0,'other_seconds':0.0,
+                'total_seconds':0.0,'outcome':'error','reason':''}
+        self._timing_local.sample=sample
+        return sample
+
+    def _record_timing_sample(self, sample):
+        """Persist one terminal URL measurement without changing crawl decisions."""
+        elapsed=max(0.0,time.monotonic()-self.start_time)
+        sample['total_seconds']=max(0.0,float(sample.get('total_seconds',0.0)))
+        known=sum(float(sample.get(key,0.0)) for key in TIMING_PHASE_KEYS
+                  if key!='other_seconds')
+        sample['other_seconds']=max(0.0,sample['total_seconds']-known)
+        values=(self.timing_session_id,utc(),elapsed,sample['url'],sample['host'],
+                sample['kind'],sample['depth'],sample['outcome'],sample['reason'][:250],
+                sample['response_bytes'],sample['indexed_bytes'],
+                *(round(float(sample.get(key,0.0)),6) for key in TIMING_PHASE_KEYS),
+                round(sample['total_seconds'],6))
+        with self.lock:
+            self._timing_buffer.append(values)
+
+    def _flush_timing_samples(self):
+        """Append buffered telemetry in the crawler's next normal SQLite commit."""
+        if not self._timing_buffer:
+            return 0
+        pending=self._timing_buffer
+        self._timing_buffer=[]
+        self.db.executemany("""INSERT INTO crawl_timing_samples (
+                session_id,completed_at,elapsed_seconds,url,host,kind,depth,outcome,reason,
+                response_bytes,indexed_bytes,robots_seconds,wait_seconds,read_seconds,
+                process_seconds,write_seconds,other_seconds,total_seconds)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",pending)
+        return len(pending)
+
+    @staticmethod
+    def _timing_rate(amount, duration_seconds):
+        return round(float(amount)*3600/max(1.0,float(duration_seconds)),3)
+
+    @staticmethod
+    def _timing_phase_totals(row, offset=3):
+        return {key:round(float(row[offset+i] or 0.0),6)
+                for i,key in enumerate(TIMING_PHASE_KEYS)}
+
+    @staticmethod
+    def _dominant_timing_phase(phases, completed=0):
+        key,seconds=max(phases.items(),key=lambda pair:pair[1],default=('other_seconds',0.0))
+        total=sum(float(value or 0.0) for value in phases.values())
+        if seconds<=0:
+            return {'key':'idle','label':'keine abgeschlossene URL' if not completed else 'nicht zuordenbar',
+                    'seconds':0.0,'share':0.0}
+        return {'key':key,'label':TIMING_PHASE_LABELS[key],
+                'seconds':round(seconds,3),'share':round(seconds/max(total,0.000001),3)}
+
+    def _timing_aggregate(self, where='', args=()):
+        query=('SELECT COUNT(*),COALESCE(SUM(response_bytes),0),COALESCE(SUM(indexed_bytes),0),'
+               + ','.join(f'COALESCE(SUM({key}),0)' for key in TIMING_PHASE_KEYS)
+               + ' FROM crawl_timing_samples ' + where)
+        row=self.db.execute(query,args).fetchone()
+        completed=int(row[0] or 0)
+        return {'completed':completed,'response_bytes':int(row[1] or 0),
+                'indexed_bytes':int(row[2] or 0),
+                'phase_seconds':self._timing_phase_totals(row)}
+
+    def _timing_rate_entry(self, aggregate, duration_seconds, session_id='', start_seconds=0.0,
+                           complete_interval=False):
+        duration=max(0.001,float(duration_seconds))
+        response_bytes=aggregate['response_bytes'];indexed_bytes=aggregate['indexed_bytes']
+        phases=aggregate['phase_seconds']
+        return {'session_id':session_id,'interval_start_seconds':round(float(start_seconds),3),
+                'duration_seconds':round(duration,3),'complete_interval':bool(complete_interval),
+                'completed_urls':aggregate['completed'],'download_bytes':response_bytes,
+                'download_mib':round(response_bytes/1024**2,6),
+                'indexed_corpus_bytes':indexed_bytes,
+                'indexed_corpus_mib':round(indexed_bytes/1024**2,6),
+                'urls_per_hour':self._timing_rate(aggregate['completed'],duration),
+                'download_mib_per_hour':self._timing_rate(response_bytes/1024**2,duration),
+                'corpus_mib_per_hour':self._timing_rate(indexed_bytes/1024**2,duration),
+                'phase_seconds':{key:round(value,3) for key,value in phases.items()},
+                'dominant_measured_phase':self._dominant_timing_phase(phases,aggregate['completed'])}
+
+    def _current_timing_rate(self):
+        """Cheap rolling rate for the status file; the full report is written at end."""
+        elapsed=max(0.0,time.monotonic()-self.start_time)
+        window=min(float(CRAWL_RATE_INTERVAL_SECONDS),elapsed)
+        if window<=0:
+            return self._timing_rate_entry({'completed':0,'response_bytes':0,'indexed_bytes':0,
+                                            'phase_seconds':{key:0.0 for key in TIMING_PHASE_KEYS}},
+                                           1.0,session_id=self.timing_session_id)
+        aggregate=self._timing_aggregate(
+            'WHERE session_id=? AND elapsed_seconds>=?',
+            (self.timing_session_id,max(0.0,elapsed-window)))
+        entry=self._timing_rate_entry(aggregate,window,session_id=self.timing_session_id,
+                                      start_seconds=max(0.0,elapsed-window))
+        entry['window_seconds']=round(window,3)
+        return entry
+
+    def _finish_timing_session(self):
+        if self._timing_session_closed:
+            return
+        elapsed=max(0.0,time.monotonic()-self.start_time)
+        with self.lock:
+            self._flush_timing_samples()
+            self.db.execute("""UPDATE crawl_timing_sessions
+                SET ended_at=?,ended_elapsed_seconds=? WHERE session_id=?""",
+                (utc(),elapsed,self.timing_session_id))
+            self.db.commit()
+        self._timing_session_closed=True
+
+    def timing_report(self):
+        """Create an evidence-based report from persisted terminal URL samples.
+
+        Rates use active crawler sessions, not the wall-clock gap between two
+        resumed runs.  This prevents a stopped notebook or PC from appearing as
+        a fictitious zero-throughput interval.
+        """
+        with self.lock:
+            self._flush_timing_samples()
+            self.db.commit()
+            sessions=self.db.execute("""SELECT session_id,started_at,ended_at,
+                ended_elapsed_seconds,rate_interval_seconds
+                FROM crawl_timing_sessions WHERE run_name=? ORDER BY started_at,session_id""",
+                (RUN_NAME,)).fetchall()
+            overall=self._timing_aggregate('WHERE session_id IN ('+
+                ','.join('?' for _ in sessions)+')',tuple(row[0] for row in sessions)) if sessions else {
+                    'completed':0,'response_bytes':0,'indexed_bytes':0,
+                    'phase_seconds':{key:0.0 for key in TIMING_PHASE_KEYS}}
+            reason_query=('SELECT outcome,reason,COUNT(*) FROM crawl_timing_samples '
+                          'WHERE session_id IN ('+','.join('?' for _ in sessions)+') '
+                          'GROUP BY outcome,reason ORDER BY COUNT(*) DESC,reason')
+            reason_rows=self.db.execute(reason_query,tuple(row[0] for row in sessions)).fetchall() if sessions else []
+
+            intervals=[];active_seconds=0.0
+            for session_id,started_at,ended_at,ended_elapsed,interval_seconds in sessions:
+                interval=max(15,int(interval_seconds or CRAWL_RATE_INTERVAL_SECONDS))
+                max_sample=self.db.execute("""SELECT COALESCE(MAX(elapsed_seconds),0)
+                    FROM crawl_timing_samples WHERE session_id=?""",(session_id,)).fetchone()[0]
+                if session_id==self.timing_session_id and not self._timing_session_closed:
+                    duration=max(float(max_sample or 0.0),time.monotonic()-self.start_time)
+                else:
+                    duration=max(float(max_sample or 0.0),float(ended_elapsed or 0.0))
+                active_seconds+=duration
+                rows=self.db.execute("""SELECT CAST(elapsed_seconds / ? AS INTEGER),COUNT(*),
+                    COALESCE(SUM(response_bytes),0),COALESCE(SUM(indexed_bytes),0),"""+
+                    ','.join(f'COALESCE(SUM({key}),0)' for key in TIMING_PHASE_KEYS)+
+                    " FROM crawl_timing_samples WHERE session_id=? GROUP BY 1 ORDER BY 1",
+                    (interval,session_id)).fetchall()
+                by_bucket={int(row[0]):row for row in rows}
+                bucket_count=max(by_bucket,default=-1)
+                if duration>0:
+                    bucket_count=max(bucket_count,int((max(0.0,duration-0.000001))//interval))
+                for bucket in range(bucket_count+1):
+                    start=bucket*interval
+                    bucket_duration=min(float(interval),max(0.0,duration-start))
+                    if bucket_duration<=0:
+                        continue
+                    row=by_bucket.get(bucket)
+                    if row is None:
+                        aggregate={'completed':0,'response_bytes':0,'indexed_bytes':0,
+                                   'phase_seconds':{key:0.0 for key in TIMING_PHASE_KEYS}}
+                    else:
+                        aggregate={'completed':int(row[1] or 0),'response_bytes':int(row[2] or 0),
+                                   'indexed_bytes':int(row[3] or 0),
+                                   'phase_seconds':self._timing_phase_totals(row,4)}
+                    entry=self._timing_rate_entry(aggregate,bucket_duration,session_id,start,
+                                                  bucket_duration>=interval)
+                    entry['session_started_at']=started_at
+                    intervals.append(entry)
+
+        overall_entry=self._timing_rate_entry(overall,max(0.001,active_seconds))
+        overall_entry.update({'active_elapsed_seconds':round(active_seconds,3),
+                              'session_count':len(sessions)})
+        # Prefer full fixed windows for meaningful extrema. For a short run, use
+        # a sufficiently long partial window instead; tiny startup fragments do
+        # not get promoted to a misleading \"fastest\" result.
+        eligible=[entry for entry in intervals if entry['complete_interval']]
+        extrema_scope='vollstaendige Intervalle'
+        if not eligible:
+            minimum_partial=min(15,float(CRAWL_RATE_INTERVAL_SECONDS))
+            eligible=[entry for entry in intervals if entry['duration_seconds']>=minimum_partial]
+            extrema_scope='partielle Intervalle ab {:.0f} Sekunden'.format(minimum_partial)
+
+        def extreme(key,reverse=False):
+            if not eligible:
+                return None
+            return (max if reverse else min)(eligible,key=lambda entry:entry[key])
+
+        top_reasons=[{'outcome':str(outcome),'reason':str(reason or 'ohne Angabe'),
+                      'count':int(count)} for outcome,reason,count in reason_rows[:20]]
+        return {'schema_version':1,'run':RUN_NAME,'generated_at':utc(),
+                'measurement':{
+                    'interval_seconds':'per session, normally '+str(CRAWL_RATE_INTERVAL_SECONDS),
+                    'url_rate':'abgeschlossene URL-Vorgaenge (done, blocked, error) pro Stunde',
+                    'download_rate':'tatsaechlich gelesene Antwortbytes pro Stunde',
+                    'corpus_rate':'neu indexierte, bereinigte Korpusbytes pro Stunde',
+                    'cause_note':'dominant_measured_phase ist ein gemessener Zeitanteil, kein Beweis fuer die Ursache auf dem Server.'},
+                'overall':overall_entry,
+                'extrema_scope':extrema_scope,
+                'fastest_url_rate_interval':extreme('urls_per_hour',True),
+                'slowest_url_rate_interval':extreme('urls_per_hour',False),
+                'fastest_corpus_rate_interval':extreme('corpus_mib_per_hour',True),
+                'slowest_corpus_rate_interval':extreme('corpus_mib_per_hour',False),
+                'top_outcomes_and_reasons':top_reasons,
+                'intervals':intervals}
+
+    def write_timing_report(self):
+        """Atomically store a machine-readable report plus a spreadsheet-friendly TSV."""
+        report=self.timing_report()
+        json_path=self.dir/'crawl_performance.json'
+        json_tmp=self.dir/'crawl_performance.json.tmp'
+        try:
+            json_tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+            json_tmp.replace(json_path)
+            header=('session_id','session_started_at','interval_start_seconds','duration_seconds',
+                    'complete_interval','completed_urls','download_mib','indexed_corpus_mib',
+                    'urls_per_hour','download_mib_per_hour','corpus_mib_per_hour',
+                    'dominant_phase','robots_seconds','wait_seconds','read_seconds',
+                    'process_seconds','write_seconds','other_seconds')
+            lines=['\t'.join(header)]
+            for entry in report['intervals']:
+                phases=entry['phase_seconds'];dominant=entry['dominant_measured_phase']['label']
+                values=(entry['session_id'],entry.get('session_started_at',''),entry['interval_start_seconds'],
+                        entry['duration_seconds'],entry['complete_interval'],entry['completed_urls'],
+                        entry['download_mib'],entry['indexed_corpus_mib'],entry['urls_per_hour'],
+                        entry['download_mib_per_hour'],entry['corpus_mib_per_hour'],dominant,
+                        *(phases[key] for key in TIMING_PHASE_KEYS))
+                lines.append('\t'.join(str(value).replace('\t',' ') for value in values))
+            tsv_tmp=self.dir/'crawl_performance.tsv.tmp'
+            tsv_tmp.write_text('\n'.join(lines)+'\n',encoding='utf-8')
+            tsv_tmp.replace(self.dir/'crawl_performance.tsv')
+        except OSError:
+            self.stats['timing_report_io_error']+=1
+        return report
+
     def write_live_status(self, force=False):
         """Kleine, atomare Statusdatei für das Tkinter-Live-Dashboard.
 
@@ -615,13 +916,17 @@ class TeachingCrawler:
             if not force and now-self.last_live_status<2.0:
                 return
             self.last_live_status=now
+            if self._timing_buffer:
+                self._flush_timing_samples()
+                self.db.commit()
             payload={'run':RUN_NAME,'updated_at':utc(),
                      'processed':int(self.processed),
                      'indexed':int(self.db.execute('SELECT COUNT(*) FROM documents').fetchone()[0]),
                      'document_bytes':int(self.document_bytes),
                      'active_seed_roots':len(self.active_seed_roots),
                      'errors':int(self.stats['fetch_or_parse_error']),
-                     'target_mib':int(TARGET_MIB)}
+                      'target_mib':int(TARGET_MIB),
+                      'crawl_rate':self._current_timing_rate()}
             output=self.dir/'crawler_live.json'
             temp=self.dir/'crawler_live.json.tmp'
             try:
@@ -653,20 +958,24 @@ class TeachingCrawler:
         elif kind!='sitemap' and not relevant_path(u,seed):return False
         if not self.adaptive_allow(depth,relevance,kind):
             self.stats['adaptive_depth_pruned']+=1;return False
-        with self.lock:
-            if self.seen_count>=PROFILE['max_queue'] or self.stop.is_set():return False
-            root=self._root_for_new_url(u,parent=parent,root_seed=root_seed,seed=seed)
-            cur=self.db.execute("INSERT OR IGNORE INTO frontier (url,kind,depth,priority,parent,inherited_license,status,relevance,root_seed) VALUES (?,?,?,?,?,?,'queued',?,?)",
-                                (u,kind,depth,priority,parent,license_,relevance,root))
-            if cur.rowcount:
-                self.seen_count+=1
-                self.db.execute('INSERT OR IGNORE INTO seed_schedule(root_seed,ordinal) VALUES (?,?)',
-                                (root,len(SEEDS)+self.seen_count))
-                if parent and globals().get('STORE_CRAWL_EDGES',False):
-                    self.db.execute('INSERT OR IGNORE INTO crawl_edges VALUES (?,?,?,?)',(parent,u,anchor[:250],depth))
-                if commit:self.db.commit()
-                return True
-        return False
+        write_started=time.perf_counter()
+        try:
+            with self.lock:
+                if self.seen_count>=PROFILE['max_queue'] or self.stop.is_set():return False
+                root=self._root_for_new_url(u,parent=parent,root_seed=root_seed,seed=seed)
+                cur=self.db.execute("INSERT OR IGNORE INTO frontier (url,kind,depth,priority,parent,inherited_license,status,relevance,root_seed) VALUES (?,?,?,?,?,?,'queued',?,?)",
+                                    (u,kind,depth,priority,parent,license_,relevance,root))
+                if cur.rowcount:
+                    self.seen_count+=1
+                    self.db.execute('INSERT OR IGNORE INTO seed_schedule(root_seed,ordinal) VALUES (?,?)',
+                                    (root,len(SEEDS)+self.seen_count))
+                    if parent and globals().get('STORE_CRAWL_EDGES',False):
+                        self.db.execute('INSERT OR IGNORE INTO crawl_edges VALUES (?,?,?,?)',(parent,u,anchor[:250],depth))
+                    if commit:self.db.commit()
+                    return True
+            return False
+        finally:
+            self._add_timing_seconds('write_seconds',time.perf_counter()-write_started)
 
     def seed_frontier(self):
         # Alle kuratierten Seeds bleiben als Einstieg bestehen: die Seitentiefe
@@ -700,29 +1009,35 @@ class TeachingCrawler:
 
     def robots_allow(self,u):
         host=urlsplit(u).hostname
-        if host not in self.robots:
-            self.robots[host]=(False,0)
-            robots_url=f'https://{host}/robots.txt';seen=set()
-            try:
-                for _ in range(3):
-                    if robots_url in seen:break
-                    seen.add(robots_url)
-                    r=self.session().get(robots_url,timeout=(7,18),allow_redirects=False)
-                    if r.status_code in (301,302,303,307,308):
-                        target=canon(urljoin(robots_url,r.headers.get('Location','')),preserve_trailing_slash=True)
-                        r.close()
-                        if not target or urlsplit(target).path.rstrip('/').lower()!='/robots.txt':break
-                        robots_url=target;continue
-                    if r.status_code in (404,410):self.robots[host]=(None,0)
-                    elif r.status_code==200:
-                        robots_text=r.text
-                        rp=urllib.robotparser.RobotFileParser();rp.parse(robots_text.splitlines())
-                        self.robots[host]=(rp,rp.crawl_delay(USER_AGENT) or rp.crawl_delay('*') or 0)
-                        self.queue_robots_sitemaps(robots_text,urlsplit(robots_url).hostname)
-                    r.close();break
-            except requests.RequestException:self.robots[host]=(False,0)
-        rp,delay=self.robots[host]
-        return (rp is None or (rp is not False and rp.can_fetch(USER_AGENT,u))),float(delay)
+        cache_miss=host not in self.robots
+        timing_started=time.perf_counter()
+        try:
+            if cache_miss:
+                self.robots[host]=(False,0)
+                robots_url=f'https://{host}/robots.txt';seen=set()
+                try:
+                    for _ in range(3):
+                        if robots_url in seen:break
+                        seen.add(robots_url)
+                        r=self.session().get(robots_url,timeout=(7,18),allow_redirects=False)
+                        if r.status_code in (301,302,303,307,308):
+                            target=canon(urljoin(robots_url,r.headers.get('Location','')),preserve_trailing_slash=True)
+                            r.close()
+                            if not target or urlsplit(target).path.rstrip('/').lower()!='/robots.txt':break
+                            robots_url=target;continue
+                        if r.status_code in (404,410):self.robots[host]=(None,0)
+                        elif r.status_code==200:
+                            robots_text=r.text
+                            rp=urllib.robotparser.RobotFileParser();rp.parse(robots_text.splitlines())
+                            self.robots[host]=(rp,rp.crawl_delay(USER_AGENT) or rp.crawl_delay('*') or 0)
+                            self.queue_robots_sitemaps(robots_text,urlsplit(robots_url).hostname)
+                        r.close();break
+                except requests.RequestException:self.robots[host]=(False,0)
+            rp,delay=self.robots[host]
+            return (rp is None or (rp is not False and rp.can_fetch(USER_AGENT,u))),float(delay)
+        finally:
+            if cache_miss:
+                self._add_timing_seconds('robots_seconds',time.perf_counter()-timing_started)
 
     def fetch(self,u,kind):
         redirects=set()
@@ -731,7 +1046,9 @@ class TeachingCrawler:
             redirects.add(u)
             host=urlsplit(u).hostname
             if host not in ALLOWED_HOSTS:raise PermissionError('redirect_outside_curated_domains')
+            host_lock_started=time.perf_counter()
             with self.host_locks[host]:
+                self._add_timing_seconds('wait_seconds',time.perf_counter()-host_lock_started)
                 # Pro Host existiert bereits eine Sperre. robots.txt muss NICHT
                 # unter dem globalen DB-/Status-Lock geladen werden: Sonst
                 # blockiert ein langsamer Host alle parallelen Worker.
@@ -739,53 +1056,70 @@ class TeachingCrawler:
                 if not allowed:raise PermissionError('robots_disallow_or_unavailable')
                 delay=max(DOWNLOAD_DELAY_SECONDS,crawl_delay)
                 remain=delay-(time.monotonic()-self.host_last[host])
-                if remain>0:time.sleep(remain)
+                if remain>0:
+                    wait_started=time.perf_counter();time.sleep(remain)
+                    self._add_timing_seconds('wait_seconds',time.perf_counter()-wait_started)
                 self.host_last[host]=time.monotonic()
-                response=self.session().get(u,timeout=(8,35),allow_redirects=False,stream=True)
-                if response.status_code in (301,302,303,307,308):
-                    target=canon(urljoin(u,response.headers.get('Location','')),preserve_trailing_slash=True)
-                    response.close()
-                    if not target:raise PermissionError('unapproved_redirect')
-                    u=target;continue
-                if response.status_code!=200:
-                    status=response.status_code;response.close();raise ValueError(f'HTTP_{status}')
-                maxbytes=MAX_MATERIAL_MIB*1024**2 if kind=='material' else 4*1024**2
-                if int(response.headers.get('Content-Length',0) or 0)>maxbytes:
-                    response.close();raise ValueError('file_too_large')
-                body=bytearray()
+                read_started=time.perf_counter();response=None;bytes_read=0
                 try:
+                    response=self.session().get(u,timeout=(8,35),allow_redirects=False,stream=True)
+                    if response.status_code in (301,302,303,307,308):
+                        target=canon(urljoin(u,response.headers.get('Location','')),preserve_trailing_slash=True)
+                        if not target:raise PermissionError('unapproved_redirect')
+                        u=target;continue
+                    if response.status_code!=200:
+                        raise ValueError(f'HTTP_{response.status_code}')
+                    maxbytes=MAX_MATERIAL_MIB*1024**2 if kind=='material' else 4*1024**2
+                    if int(response.headers.get('Content-Length',0) or 0)>maxbytes:
+                        raise ValueError('file_too_large')
+                    body=bytearray()
                     for part in response.iter_content(65536):
                         body.extend(part)
+                        bytes_read+=len(part)
                         if len(body)>maxbytes:raise ValueError('response_too_large')
                     headers=dict(response.headers)
-                finally:response.close()
-                return u,bytes(body),headers
+                    return u,bytes(body),headers
+                finally:
+                    if response is not None:response.close()
+                    self._add_timing_value('response_bytes',bytes_read)
+                    self._add_timing_seconds('read_seconds',time.perf_counter()-read_started)
         raise ValueError('redirect_limit_exceeded')
 
     def complete(self,u,status='done',error='',depth=0,host=None):
-        with self.lock:
-            self.db.execute('UPDATE frontier SET status=?,error=? WHERE url=?',(status,error[:250],u))
-            self.processed+=1
-            if host:
-                self.db.execute("""INSERT INTO crawl_depth_stats(host,depth,status,count) VALUES (?,?,?,1)
-                  ON CONFLICT(host,depth,status) DO UPDATE SET count=count+1""",(host,depth,status))
-            self.db.commit()
-            self.write_live_status()
+        write_started=time.perf_counter()
+        try:
+            with self.lock:
+                self.db.execute('UPDATE frontier SET status=?,error=? WHERE url=?',(status,error[:250],u))
+                self.processed+=1
+                if host:
+                    self.db.execute("""INSERT INTO crawl_depth_stats(host,depth,status,count) VALUES (?,?,?,1)
+                      ON CONFLICT(host,depth,status) DO UPDATE SET count=count+1""",(host,depth,status))
+                self._flush_timing_samples()
+                self.db.commit()
+        finally:
+            self._add_timing_seconds('write_seconds',time.perf_counter()-write_started)
 
     def index(self,rec):
         body=rec['text'];digest=hashlib.sha256(re.sub(r'\s+',' ',body).encode('utf-8')).hexdigest()
         id_=hashlib.sha256(rec['url'].encode('utf-8')).hexdigest()
         meta={k:v for k,v in rec.items() if k not in ('url','title','text','doc_type','source','license','parent')}
-        with self.lock:
-            cur=self.db.execute('INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?,?,?,?,?)',
-                (id_,rec['url'],rec['title'],body,digest,rec['doc_type'],rec.get('source'),rec.get('license'),
-                 rec.get('parent'),json.dumps(meta,ensure_ascii=False)))
-            if cur.rowcount:
-                self.stats['indexed']+=1
-                self.document_bytes+=len((json.dumps({'docno':id_,'url':rec['url'],'title':rec['title'],'text':body},ensure_ascii=False)+'\n').encode('utf-8'))
-                if self.document_bytes>=TARGET_MIB*1024**2*1.08:self.stop.set()
-                return True
-            self.stats['duplicate_index']+=1;return False
+        corpus_bytes=len((json.dumps({'docno':id_,'url':rec['url'],'title':rec['title'],
+                                      'text':body},ensure_ascii=False)+'\n').encode('utf-8'))
+        write_started=time.perf_counter()
+        try:
+            with self.lock:
+                cur=self.db.execute('INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?,?,?,?,?)',
+                    (id_,rec['url'],rec['title'],body,digest,rec['doc_type'],rec.get('source'),rec.get('license'),
+                     rec.get('parent'),json.dumps(meta,ensure_ascii=False)))
+                if cur.rowcount:
+                    self.stats['indexed']+=1
+                    self.document_bytes+=corpus_bytes
+                    self._add_timing_value('indexed_bytes',corpus_bytes)
+                    if self.document_bytes>=TARGET_MIB*1024**2*1.08:self.stop.set()
+                    return True
+                self.stats['duplicate_index']+=1;return False
+        finally:
+            self._add_timing_seconds('write_seconds',time.perf_counter()-write_started)
 
     def handle_html(self,u,data,headers,depth,parent='',relevance=0,root_seed=None):
         ct=headers.get('Content-Type','').lower()
@@ -796,9 +1130,13 @@ class TeachingCrawler:
         title=parsed['title'];text=parsed['text'];links=parsed['links'];lic=parsed['license']
         category,score,signals,indexed=classify(title,u,text,parsed['headings'],links)
         attachments=[link for link,_ in links if urlsplit(link).path.lower().endswith(SUFFIXES)]
-        with self.lock:
-            for link in set(attachments):
-                self.db.execute('INSERT OR IGNORE INTO material_links VALUES (?,?,?,?)',(link,u,lic,utc()))
+        write_started=time.perf_counter()
+        try:
+            with self.lock:
+                for link in set(attachments):
+                    self.db.execute('INSERT OR IGNORE INTO material_links VALUES (?,?,?,?)',(link,u,lic,utc()))
+        finally:
+            self._add_timing_seconds('write_seconds',time.perf_counter()-write_started)
         self.stats['html_'+category]+=1
         subject_ok, subject_hits=subject_decision(title,u,parsed['headings'],text,category)
         if indexed and not subject_ok:
@@ -852,7 +1190,9 @@ class TeachingCrawler:
             self.stats['not_open_licensed']+=1;return
         digest=hashlib.sha256(raw).hexdigest()
         dest=self.material_dir/(digest+ext)
-        if STORE_BINARY_MATERIALS and not dest.exists():dest.write_bytes(raw)
+        if STORE_BINARY_MATERIALS and not dest.exists():
+            write_started=time.perf_counter();dest.write_bytes(raw)
+            self._add_timing_seconds('write_seconds',time.perf_counter()-write_started)
         status='saved_no_search_text'
         if len(body)>=max(100,MIN_TEXT_CHARS//2):
             title=Path(urlsplit(u).path).name
@@ -868,9 +1208,13 @@ class TeachingCrawler:
                 status='indexed' if self.index({'url':u,'title':title,'text':body,'doc_type':kind,
                     'source':HOST_TO_SOURCE.get(urlsplit(u).hostname),'license':license_,
                     'parent':parent,'subject_evidence':subject_evidence(title,u,[],body),'subject_filter':SUBJECT_FILTER[:],'license_basis':license_basis,'file_extension':ext,'original_file_bytes':len(raw),'sha256':digest,'quality_score':score,'evidence':signals,**didactic_metadata(title,body,[]),'crawled_at':utc()}) else 'duplicate'
-        with self.lock:
-            self.db.execute('INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?)',(u,str(dest),len(raw),len(body),status,license_,parent))
-            # Nur SQLite-Metadaten, keine zweite abzugebende JSONL-Datei
+        write_started=time.perf_counter()
+        try:
+            with self.lock:
+                self.db.execute('INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?)',(u,str(dest),len(raw),len(body),status,license_,parent))
+                # Nur SQLite-Metadaten, keine zweite abzugebende JSONL-Datei
+        finally:
+            self._add_timing_seconds('write_seconds',time.perf_counter()-write_started)
         self.stats['material_saved']+=1
 
     def handle_sitemap(self,u,raw,depth,root_seed=None):
@@ -892,28 +1236,46 @@ class TeachingCrawler:
     def _process_item(self,item,root_seed):
         u,kind,depth,priority,parent,license_,relevance=item
         host=urlsplit(u).hostname
+        sample=self._begin_timing_sample(u,kind,depth)
+        outcome='done';reason=''
         try:
             if self.host_count[host]>=PROFILE['max_per_host']:
-                self.complete(u,'blocked','max_host_pages',depth,host);return
-            if kind=='material' and ONLY_OPEN_LICENSE_MATERIALS and not (
+                outcome='blocked';reason='max_host_pages'
+            elif kind=='material' and ONLY_OPEN_LICENSE_MATERIALS and not (
                 license_ or SITE_LICENSE.get(host) or
                 (CHECK_LICENSE_IN_PDFS and u.lower().endswith('.pdf'))):
-                self.complete(u,'blocked','no_licence',depth,host);return
-            actual,data,headers=self.fetch(u,kind)
-            if kind=='sitemap':
-                self.handle_sitemap(actual,data,depth,root_seed=root_seed)
-            elif kind=='material':
-                self.handle_material(actual,data,headers,parent,license_)
+                outcome='blocked';reason='no_licence'
             else:
-                self.handle_html(actual,data,headers,depth,parent,relevance,root_seed=root_seed)
-            self.host_count[host]+=1
-            self.complete(u,depth=depth,host=host)
+                actual,data,headers=self.fetch(u,kind)
+                handler_started=time.perf_counter()
+                writes_before=sample['write_seconds']
+                try:
+                    if kind=='sitemap':
+                        self.handle_sitemap(actual,data,depth,root_seed=root_seed)
+                    elif kind=='material':
+                        self.handle_material(actual,data,headers,parent,license_)
+                    else:
+                        self.handle_html(actual,data,headers,depth,parent,relevance,root_seed=root_seed)
+                finally:
+                    # Keep the phase shares non-overlapping: database/file time
+                    # inside parsing belongs to writing, the remainder to processing.
+                    handler_elapsed=time.perf_counter()-handler_started
+                    handler_writes=max(0.0,sample['write_seconds']-writes_before)
+                    sample['process_seconds']+=max(0.0,handler_elapsed-handler_writes)
+                self.host_count[host]+=1
         except PermissionError as exc:
             self.stats['robots_or_redirect_blocked']+=1
-            self.complete(u,'blocked',str(exc),depth,host)
+            outcome='blocked';reason=str(exc)
         except Exception as exc:
             self.stats['fetch_or_parse_error']+=1
-            self.complete(u,'error',str(exc),depth,host)
+            outcome='error';reason=str(exc)
+        finally:
+            sample['outcome']=outcome;sample['reason']=reason
+            self.complete(u,outcome,reason,depth,host)
+            sample['total_seconds']=time.perf_counter()-sample['started_at']
+            self._timing_local.sample=None
+            self._record_timing_sample(sample)
+            self.write_live_status()
         if self.processed%25==0 or time.monotonic()-self.last_progress>60:
             with self.lock:
                 if time.monotonic()-self.last_progress>2:
@@ -1030,10 +1392,25 @@ Gelb = besucht, aber nichts indexiert. Hover zeigt Details.</p><div class="scrol
         with concurrent.futures.ThreadPoolExecutor(max_workers=PROFILE['workers']) as pool:
             for f in [pool.submit(self.worker) for _ in range(PROFILE['workers'])]:f.result()
         self.write_depth_heatmap(force=True)
+        self._finish_timing_session()
+        timing_report=self.write_timing_report()
         self.write_live_status(force=True)
         self.log(f'ENDE: {self.processed} Seiten, {self.document_bytes/1024**2:.2f} MiB bereinigte Daten')
+        self.log('Leistung: {:.1f} URLs/h, {:.3f} MiB/h Korpus, {:.3f} MiB/h gelesen '
+                 '(aktive Crawl-Zeit; Details: crawl_performance.json/tsv)'.format(
+                     timing_report['overall']['urls_per_hour'],
+                     timing_report['overall']['corpus_mib_per_hour'],
+                     timing_report['overall']['download_mib_per_hour']))
+        fastest=timing_report['fastest_url_rate_interval']
+        slowest=timing_report['slowest_url_rate_interval']
+        if fastest and slowest:
+            self.log('Leistungsfenster: schnellste {:.1f} URLs/h ({}) · langsamste {:.1f} URLs/h ({})'.format(
+                fastest['urls_per_hour'],fastest['dominant_measured_phase']['label'],
+                slowest['urls_per_hour'],slowest['dominant_measured_phase']['label']))
 
     def close(self):
+        self._finish_timing_session()
+        self.write_timing_report()
         with self.lock:
             for f in (self.log_file,):
                 try:f.flush();f.close()
@@ -1072,12 +1449,21 @@ def export_reports(db_path,out,target):
             'generated_utc':utc()}
     db.close()
     # Alte redundante Exporte desselben RUN_NAME entfernen.
-    for stale in ('documents.jsonl','search_documents.jsonl','material_manifest.jsonl',
+    for stale in ('search_documents.jsonl','material_manifest.jsonl',
                   'material_links_discovered.jsonl','quality_report.json','corpus_size_report.json','run_info.json'):
         (out/stale).unlink(missing_ok=True)
     print('EXPORT:',exported,'gefilterte Dokumente,',report['crawl_jsonl_mib'],
           'MiB; Ziel:',target,'MiB',flush=True)
     print('Abgabedatei:',export_path.resolve(),flush=True)
+    # Tutorial Step 8-10: documents.jsonl (docno/url/title/text) + Formularangaben (submission.json/.md).
+    print('@@STEP@@ Dokumentkollektion',flush=True)
+    import sys
+    if str(CRAWLER_DIR) not in sys.path:sys.path.insert(0,str(CRAWLER_DIR))
+    from document_collection import build_document_collection
+    collection=build_document_collection(export_path)
+    report['documents_jsonl']=collection
+    print('DOCUMENTS:',collection['documents'],'von',collection['crawled'],'Dokumenten,',collection['mib'],'MiB ->',collection['path'],flush=True)
+    print('Formularangaben:',collection['submission'],flush=True)
     print('Weitere URLs in Warteschlange:',report['queued'],flush=True)
     print('Heatmap: depth_heatmap.html, depth_heatmap.json, depth_heatmap.tsv',flush=True)
     return report,report

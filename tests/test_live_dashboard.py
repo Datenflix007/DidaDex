@@ -48,7 +48,11 @@ class LiveDashboardTests(unittest.TestCase):
         db.close()
         (self.run / 'crawler_live.json').write_text(
             json.dumps({'run':self.run.name,'updated_at':'2026-11-11T12:34:00Z',
-                        'document_bytes':31215}), encoding='utf-8')
+                        'document_bytes':31215,
+                        'crawl_rate':{'window_seconds':60,'urls_per_hour':120,
+                                      'corpus_mib_per_hour':.75,
+                                      'dominant_measured_phase':{'label':'Lesen/Netz'}}}),
+            encoding='utf-8')
 
     def test_before_database_is_created(self):
         status = read_snapshot(self.run)
@@ -61,6 +65,7 @@ class LiveDashboardTests(unittest.TestCase):
         self.assertEqual((snap['discovered'],snap['visited'],snap['queued'],snap['errors']), (4,3,1,1))
         self.assertEqual((snap['indexed'],snap['material_links'],snap['seed_rounds']), (3,1,3))
         self.assertEqual(snap['corpus_bytes'],31215)
+        self.assertEqual(snap['crawl_rate']['urls_per_hour'],120)
         matrix = {(x['host'],x['depth']):x for x in snap['cells']}
         self.assertEqual(matrix['a.test',2]['indexed'],1)
         self.assertEqual(matrix['b.test',0]['error'],1)

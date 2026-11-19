@@ -132,12 +132,17 @@ Obergrenze von 3.600 Minuten (60 Stunden).
    bedeuten nicht, dass eine Binärdatei gespeichert wurde.
 7. **Laufdaten aktualisieren.** Während des Crawls entstehen
    `progress.log`, die technische Statusdatei `crawler_live.json` und die
-   Tiefen-Heatmap. Das Dashboard liest diese Daten lesend; es greift nicht in
-   den Crawlerzustand ein.
+   Tiefen-Heatmap. Die Statusdatei enthält zusätzlich eine rollierende
+   Crawlrate (URLs/h, gelesene Antwort-MiB/h, indexierte Korpus-MiB/h) und den
+   größten gemessenen Zeitanteil für `robots.txt`, Host-Pause, Lesen/Netz,
+   Verarbeitung oder Schreiben/SQLite. Das Dashboard liest diese Daten lesend;
+   es greift nicht in den Crawlerzustand ein.
 8. **Beenden und exportieren.** Bei normalem Ende, einem gesetzten
    Stop-Marker, Zeit-/Seitenlimits oder einer internen Zielkorpusgrenze endet
    der Workerpool geordnet. Anschließend exportiert die Runtime die bis dahin
-   akzeptierten Dokumente.
+   akzeptierten Dokumente und schreibt `crawl_performance.json` sowie
+   `crawl_performance.tsv` mit allen aktiven Messintervallen, den schnellsten
+   und langsamsten Raten und deren dominantem gemessenen Zeitanteil.
 
 ## Fortschritt bei zuvor zurückgestellten Seiten
 
@@ -176,6 +181,7 @@ verwenden.
 | `crawl.jsonl` | Finaler Suchkorpus mit akzeptierten, deduplizierten Dokumenten. Er enthält nicht jede abgerufene URL. |
 | `progress.log` | Fortlaufendes Crawler-Protokoll. |
 | `crawler_live.json` | Kleine Statusdatei für das Live-Dashboard, ohne Volltexte. |
+| `crawl_performance.json`, `.tsv` | Dauerhafter Leistungsbericht: aktive Zeitintervalle, URLs/h, gelesene MiB/h, Korpus-MiB/h und gemessene Zeitanteile. |
 | `depth_heatmap.html`, `.json`, `.tsv` | Persistierte Auswertung nach Host und Crawling-Tiefe. |
 | `materials/` | Optional gespeicherte Materialdateien, falls die Laufoptionen und Prüfungen dies zulassen. |
 
