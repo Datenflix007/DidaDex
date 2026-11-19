@@ -53,6 +53,9 @@ Offene, zulässige und einem Seed zugeordnete URLs bleiben in der persistenten F
 - Wiederaufnehmbarer Crawl-Zustand: `crawler/outputs/runs/<RUN_NAME>/crawler_state.sqlite`
 - Durchsuchte Tiefen: `depth_heatmap.html`, `depth_heatmap.tsv`, `depth_heatmap.json`
 - Laufprotokoll: `progress.log`
+- Leistungsbericht: `crawl_performance.json`, `crawl_performance.tsv`
+
+Der Leistungsbericht zeichnet aktive 60-Sekunden-Intervalle auf: abgeschlossene URLs/h, gelesene Antwort-MiB/h und neu indexierte Korpus-MiB/h. Er hält jeweils das schnellste und langsamste Intervall fest sowie den größten **gemessenen** Zeitanteil (`robots.txt`, Host-Pause, Lesen/Netz, Verarbeitung oder Schreiben/SQLite). Das ist eine technische Einordnung, kein Beweis für eine Ursache auf dem fremden Server.
 
 Dieselbe `RUN_NAME`-Kennung setzt die Datenbank fort; eine neue Kennung ergibt einen separaten Versuch. Laufdaten werden nicht mit dieser ZIP geliefert. Die SQLite-Tabellen `frontier` und `seed_schedule` erhalten neue Zuordnungen und Rundeninformationen. **Vor dem Überschreiben eine Sicherheitskopie des Projekts und bestehender Laufdaten anlegen.** Ältere `engine.py`- oder `crawler.py`-Versionen sollten mit derselben Laufdatenbank nicht erneut gestartet werden.
 
