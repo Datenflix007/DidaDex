@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit, parse_qsl, urlencode
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Didaktischer Materialviewer", page_icon="📚", layout="wide")
+st.set_page_config(page_title="Didaktischer Materialviewer", page_icon=str(Path(__file__).resolve().parents[2] / "assets" / "didadex.png"), layout="wide")
 
 @st.cache_data(show_spinner=False)
 def read_jsonl(path, mtime, max_rows=200_000):

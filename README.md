@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/didadex.png" alt="DidaDex-Logo: aufgeschlagenes Buch mit Lupe" width="160">
+</p>
+
 # DidaDex
 
 Didaktisch-methodische Suchmaschine für Unterrichtsmaterialien. Das Repo besteht aus zwei getrennten Teilen:

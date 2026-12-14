@@ -21,6 +21,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlparse
 
+ASSET_DIR = Path(__file__).resolve().parents[2] / 'assets'
+
 DISPLAY_LIMIT = 250
 EXCERPT_CHARS = 6000
 MAX_DOCUMENTS = 500_000
@@ -553,12 +555,27 @@ class MaterialViewer(ttk.Frame):
             messagebox.showerror('Export fehlgeschlagen', str(exc), parent=self)
 
 
+def apply_icon(window):
+    """Setzt das DidaDex-Icon für Fenster, Dialoge und die Windows-Taskleiste."""
+    try:
+        if os.name == 'nt':
+            import ctypes
+            # Eigene App-ID, sonst zeigt die Taskleiste das Python-Icon.
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('DidaDex.Desktop')
+            window.iconbitmap(default=str(ASSET_DIR / 'didadex.ico'))
+        else:
+            window.iconphoto(True, tk.PhotoImage(master=window, file=str(ASSET_DIR / 'didadex.png')))
+    except (OSError, tk.TclError):
+        pass  # fehlendes Icon darf den Start nicht verhindern
+
+
 def main():
     parser = argparse.ArgumentParser(description='DidaDex Materialviewer als lokales Tkinter-Fenster')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1] / 'outputs' / 'runs')
     parser.add_argument('--file', type=Path, help='Beliebige crawl.jsonl-Datei direkt öffnen')
     args = parser.parse_args()
     app = tk.Tk()
+    apply_icon(app)
     app.title('DidaDex – Materialviewer (ohne Streamlit)')
     app.geometry('1320x800')
     app.minsize(900, 550)

@@ -24,7 +24,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from crawledDataViewer.live_dashboard import HTML_NAME, LiveDashboard, SnapshotMonitor
-from crawledDataViewer.viewer_tk import MaterialViewer
+from crawledDataViewer.viewer_tk import MaterialViewer, apply_icon
 
 ROOT = Path(__file__).resolve().parent
 CRAWLER_DIR = ROOT
@@ -110,6 +110,7 @@ def crawl_config_payload(config: dict) -> dict:
 class DidaDex(tk.Tk):
     def __init__(self):
         super().__init__()
+        apply_icon(self)
         self.title('DidaDex – Crawler, Materialviewer und Suche')
         self.geometry('1050x760')
         self.minsize(800, 610)
