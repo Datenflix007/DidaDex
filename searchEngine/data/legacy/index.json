@@ -1,0 +1,321 @@
+{
+ "postings": {
+  "fundamental": {
+   "d01": 2,
+   "d08": 1
+  },
+  "idee": {
+   "d01": 2,
+   "d08": 1
+  },
+  "informatik": {
+   "d01": 1,
+   "d08": 1
+  },
+  "schwill": {
+   "d01": 1
+  },
+  "beschreibt": {
+   "d01": 1
+  },
+  "kriteri": {
+   "d01": 1
+  },
+  "auswahl": {
+   "d01": 1
+  },
+  "unterrichtsinhalt": {
+   "d01": 1
+  },
+  "algorithmisier": {
+   "d01": 1
+  },
+  "modularisier": {
+   "d01": 1
+  },
+  "sprach": {
+   "d01": 1
+  },
+  "gelt": {
+   "d01": 1
+  },
+  "masteride": {
+   "d01": 1
+  },
+  "storylin": {
+   "d02": 2
+  },
+  "unit": {
+   "d02": 1
+  },
+  "naturwissenschaftlich": {
+   "d02": 1
+  },
+  "unterricht": {
+   "d02": 2
+  },
+  "strukturier": {
+   "d02": 1
+  },
+  "entlang": {
+   "d02": 1
+  },
+  "leitfrag": {
+   "d02": 1
+  },
+  "schülerinn": {
+   "d02": 1
+  },
+  "schül": {
+   "d02": 1,
+   "d04": 1
+  },
+  "entwickel": {
+   "d02": 1
+  },
+  "modell": {
+   "d02": 1
+  },
+  "schrittweis": {
+   "d02": 1
+  },
+  "begründ": {
+   "d02": 1
+  },
+  "erklär": {
+   "d02": 1
+  },
+  "algorithm": {
+   "d03": 2,
+   "d05": 1
+  },
+  "anfangsunterricht": {
+   "d03": 2
+  },
+  "oft": {
+   "d03": 1
+  },
+  "alltagsbeispiel": {
+   "d03": 1
+  },
+  "eingeführt": {
+   "d03": 1
+  },
+  "etwa": {
+   "d03": 1
+  },
+  "kochrezept": {
+   "d03": 1
+  },
+  "unplugged": {
+   "d03": 1
+  },
+  "aktivität": {
+   "d03": 1
+  },
+  "unterstütz": {
+   "d03": 1
+  },
+  "algorithmisch": {
+   "d03": 1
+  },
+  "denk": {
+   "d03": 1
+  },
+  "modellier": {
+   "d04": 2
+  },
+  "datenbank": {
+   "d04": 1
+  },
+  "datenbankmodellier": {
+   "d04": 1
+  },
+  "entity": {
+   "d04": 1
+  },
+  "relationship": {
+   "d04": 1
+  },
+  "diagramm": {
+   "d04": 1
+  },
+  "fördert": {
+   "d04": 1
+  },
+  "übertrag": {
+   "d04": 1
+  },
+  "alltagssituation": {
+   "d04": 1
+  },
+  "tabell": {
+   "d04": 1
+  },
+  "bezieh": {
+   "d04": 1
+  },
+  "computational": {
+   "d05": 2
+  },
+  "thinking": {
+   "d05": 2
+  },
+  "umfasst": {
+   "d05": 1
+  },
+  "zerleg": {
+   "d05": 1
+  },
+  "mustererkenn": {
+   "d05": 1
+  },
+  "abstraktio": {
+   "d05": 1
+  },
+  "begriff": {
+   "d05": 1
+  },
+  "didaktik": {
+   "d05": 1
+  },
+  "kontrover": {
+   "d05": 1
+  },
+  "diskutiert": {
+   "d05": 1
+  },
+  "informatio": {
+   "d06": 1
+  },
+  "retrieval": {
+   "d06": 1
+  },
+  "pyterri": {
+   "d06": 2
+  },
+  "kombiniert": {
+   "d06": 1
+  },
+  "transform": {
+   "d06": 1
+  },
+  "pipelin": {
+   "d06": 1
+  },
+  "qrel": {
+   "d06": 1
+  },
+  "evaluationsmetrik": {
+   "d06": 1
+  },
+  "ndcg": {
+   "d06": 1
+  },
+  "relevanz": {
+   "d06": 1
+  },
+  "ergebniss": {
+   "d06": 1,
+   "d07": 1
+  },
+  "bewertet": {
+   "d06": 1
+  },
+  "stemming": {
+   "d07": 2
+  },
+  "deutsch": {
+   "d07": 1
+  },
+  "germa": {
+   "d07": 1
+  },
+  "snowball": {
+   "d07": 1
+  },
+  "stemm": {
+   "d07": 1
+  },
+  "kürzt": {
+   "d07": 1
+  },
+  "wört": {
+   "d07": 1
+  },
+  "ihre": {
+   "d07": 1
+  },
+  "wortstamm": {
+   "d07": 1
+  },
+  "kann": {
+   "d07": 1
+  },
+  "recall": {
+   "d07": 1
+  },
+  "erhöh": {
+   "d07": 1
+  },
+  "verbessert": {
+   "d07": 1
+  },
+  "aber": {
+   "d07": 1
+  },
+  "immer": {
+   "d07": 1
+  },
+  "unterrichtsplan": {
+   "d08": 2
+  },
+  "fach": {
+   "d08": 1
+  },
+  "lernziel": {
+   "d08": 1
+  },
+  "kompetenz": {
+   "d08": 1
+  },
+  "method": {
+   "d08": 1
+  },
+  "aufeinand": {
+   "d08": 1
+  },
+  "abgestimmt": {
+   "d08": 1
+  },
+  "helf": {
+   "d08": 1
+  },
+  "didaktisch": {
+   "d08": 1
+  },
+  "reduktio": {
+   "d08": 1
+  }
+ },
+ "doc_len": {
+  "d01": 15,
+  "d02": 16,
+  "d03": 14,
+  "d04": 13,
+  "d05": 13,
+  "d06": 13,
+  "d07": 17,
+  "d08": 14
+ },
+ "titles": {
+  "d01": "Fundamentale Ideen der Informatik",
+  "d02": "Storyline Units im naturwissenschaftlichen Unterricht",
+  "d03": "Algorithmen im Anfangsunterricht",
+  "d04": "Modellierung mit Datenbanken",
+  "d05": "Computational Thinking",
+  "d06": "Information Retrieval mit PyTerrier",
+  "d07": "Stemming im Deutschen",
+  "d08": "Unterrichtsplanung im Fach Informatik"
+ }
+}

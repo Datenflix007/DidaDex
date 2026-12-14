@@ -23,7 +23,7 @@ Quellkatalog kann geprüft oder erweitert werden, ohne den Crawler-Code selbst
 zu verändern.
 
 ```text
-Desktop-UI (engine.py / engine_desktop.py)
+Desktop-UI (crawler/engine.py / crawler/engine_desktop.py)
   │
   ├─ erzeugt Laufkonfiguration und Stop-Markierung
   │
@@ -41,8 +41,8 @@ crawler/crawler.py --config <JSON> --stop-file <Marker>
 
 | Pfad | Aufgabe |
 |---|---|
-| `engine.py` | Einheitliche Tkinter-Oberfläche, Konfiguration, Prozessstart, geordneter Stopp, Live-Dashboard und Viewer-Integration. |
-| `engine_desktop.py` | Kompatibler Startweg für dieselbe Oberfläche. |
+| `crawler/engine.py` | Einheitliche Tkinter-Oberfläche, Konfiguration, Prozessstart, geordneter Stopp, Live-Dashboard und Viewer-Integration. |
+| `crawler/engine_desktop.py` | Kompatibler Startweg für dieselbe Oberfläche. |
 | `crawler/crawler.py` | Ausführbare Runtime mit CLI, Validierung, Scheduler, Abruf, Extraktion, Persistenz und Export. |
 | `crawler/crawler.ipynb` | Historische Referenz; kein durch die Desktop-App ausgeführter Laufweg. |
 | `crawler/config/sources.json` | Basisquellen, erweiterte Quellen und bekannte Lizenzzuordnungen pro Site. |
@@ -59,10 +59,10 @@ Erreichbarkeit der Server.
 ### Desktop-Start
 
 ```powershell
-python engine.py
+python crawler/engine.py
 ```
 
-Alternativ startet `python engine_desktop.py` dieselbe Oberfläche. Vor dem
+Alternativ startet `python crawler/engine_desktop.py` dieselbe Oberfläche. Vor dem
 Crawl validiert die UI den Laufnamen und die Einstellungen. Anschließend
 serialisiert `crawl_config_payload()` unter anderem Profil, Seiten- und
 Zeitlimits, Workerzahl, Fachfilter, DFS-Werte sowie Crawl-Optionen in:

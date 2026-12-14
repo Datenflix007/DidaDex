@@ -25,7 +25,7 @@ Der vorherige Scheduler wählte aus der globalen Frontier mit `ORDER BY depth AS
 
 **Crawler-Laufzeit:** `crawler/crawler.py` ist die kanonische Ausführungsdatei. Der Desktop übergibt Profil und DFS-Werte als kleine Laufkonfigurations-JSON; `crawler/crawler.ipynb` wird dafür nicht mehr verwendet.
 
-**Python-Desktop:** `python engine.py` starten (oder `python engine_desktop.py` als Kompatibilitätsstarter). Im Tab „Crawler“ gibt es zusätzlich die Felder **DFS: Seiten pro Seed-Runde** und **Tiefenschritt pro Runde**. Die vereinheitlichte Engine übergibt diese Werte direkt an `crawler.py`.
+**Python-Desktop:** `python crawler/engine.py` starten (oder `python crawler/engine_desktop.py` als Kompatibilitätsstarter). Im Tab „Crawler“ gibt es zusätzlich die Felder **DFS: Seiten pro Seed-Runde** und **Tiefenschritt pro Runde**. Die vereinheitlichte Engine übergibt diese Werte direkt an `crawler.py`.
 
 **Laufzeit-Auswahl:** Neben den kurzen Testwerten 5, 10 und 30 Minuten bietet die Oberfläche ganze Stunden von 1 bis **60 h**. `NACHT` startet weiterhin mit 12 h, ist aber kein 720-Minuten-Hardlimit. Die Runtime akzeptiert auch direkte Laufkonfigurationen bis 3.600 Minuten und weist höhere Werte zurück.
 
