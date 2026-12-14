@@ -10,4 +10,6 @@ Didaktisch-methodische Suchmaschine für Unterrichtsmaterialien. Das Repo besteh
 Verbunden sind beide über eine Datei: Der Crawler schreibt `crawler/outputs/runs/<RUN_NAME>/documents.jsonl`,
 `didadex` indexiert sie (siehe [searchEngine/README.md](searchEngine/README.md)).
 
+Beispiel für die Bedienung: [CLI-Durchlauf mit verschiedenen Suchbegriffen](searchEngine/docs/cli_durchlauf.md)
+
 Projektidee: [docs/projectPitch.md](docs/projectPitch.md)

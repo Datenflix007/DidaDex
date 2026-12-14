@@ -88,6 +88,8 @@ bis `didadex_state.json` gelöscht wird.
 
 Ein vorhandener Index wird wiederverwendet. **Nach Änderungen an der Sammlung neu bauen** (`didadex index`).
 
+Ein kompletter Beispieldurchlauf mit echten Ausgaben und verschiedenen Suchbegriffen: [CLI-Durchlauf](docs/cli_durchlauf.md).
+
 ## Ausführliche Beschreibung
 
 ### Ablauf
@@ -142,6 +144,7 @@ searchEngine/
 │   ├── index.py       Index bauen und laden
 │   ├── pipeline.py    Retrieval-Pipeline
 │   └── evaluate.py    Experimente
+├── docs/              CLI-Durchlauf mit Beispielausgaben
 ├── data/              Beispielsammlung, Topics, Qrels
 │   └── legacy/        index.json einer früheren Version ohne PyTerrier (ungenutzt)
 ├── indices/           wird beim Indexieren erzeugt
