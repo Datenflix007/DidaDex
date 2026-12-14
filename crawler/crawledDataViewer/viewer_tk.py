@@ -1,7 +1,7 @@
 """Native Tkinter viewer for DidaDex crawl.jsonl collections (Python 3.10+).
 
 Used by engine_desktop.py inside the desktop application, or independently:
-    python crawledDataViewer/viewer_tk.py --root crawler/outputs/runs
+    python crawler/crawledDataViewer/viewer_tk.py --root crawler/outputs/runs
 
 Requires only the Python standard library (tkinter included in normal Windows Python).
 Does not start a web server, Streamlit, or a browser window.
@@ -555,7 +555,7 @@ class MaterialViewer(ttk.Frame):
 
 def main():
     parser = argparse.ArgumentParser(description='DidaDex Materialviewer als lokales Tkinter-Fenster')
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1] / 'crawler' / 'outputs' / 'runs')
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1] / 'outputs' / 'runs')
     parser.add_argument('--file', type=Path, help='Beliebige crawl.jsonl-Datei direkt öffnen')
     args = parser.parse_args()
     app = tk.Tk()

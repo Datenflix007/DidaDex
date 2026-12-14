@@ -1,8 +1,8 @@
 """DidaDex – desktop launcher for the canonical Python crawler.
 
-Place this file in the project root beside crawler/ and crawledDataViewer/.
+Place this file in crawler/ beside crawler.py and crawledDataViewer/.
 Python 3.10+; tkinter is provided by standard Python on Windows.
-Run: python engine.py
+Run: python crawler/engine.py
 """
 from __future__ import annotations
 
@@ -27,11 +27,11 @@ from crawledDataViewer.live_dashboard import HTML_NAME, LiveDashboard, SnapshotM
 from crawledDataViewer.viewer_tk import MaterialViewer
 
 ROOT = Path(__file__).resolve().parent
-CRAWLER_DIR = ROOT / 'crawler'
+CRAWLER_DIR = ROOT
 VIEWER_DIR = ROOT / 'crawledDataViewer'
 CRAWLER_SCRIPT = CRAWLER_DIR / 'crawler.py'
 OUTPUT_ROOT = CRAWLER_DIR / 'outputs' / 'runs'
-VENV_DIR = ROOT / '.venv'
+VENV_DIR = ROOT.parent / '.venv'  # gemeinsame .venv im Repo-Hauptordner
 PYTHON = VENV_DIR / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
 CRAWLER_REQUIREMENTS = CRAWLER_DIR / 'requirements_crawler.txt'
 VIEWER_REQUIREMENTS = VIEWER_DIR / 'requirements_material_viewer.txt'

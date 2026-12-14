@@ -5,14 +5,14 @@
 Der Tab **Crawler** hat zwei Ansichten. Vor dem Lauf ist die bestehende Konfiguration mit `TEST / STANDARD / NACHT`, Fächern, Workern und Round-Robin-DFS sichtbar. Nach **Crawler starten** wird diese Konfiguration ausgeblendet. Oben erscheinen reale Crawl-Kennzahlen, mittig die Heatmap und darunter das unveränderte, fortlaufende Terminalprotokoll.
 
 ```powershell
-python engine_desktop.py
+python crawler/engine_desktop.py
 ```
 
 Die Ansicht lässt sich während des Laufs **nicht** zurück zu den Einstellungen schalten. **Sauber stoppen & exportieren** löst denselben geordneten Stoppprozess aus wie die bisherige Engine. Nach dem Crawl bleibt das Dashboard zur Kontrolle sichtbar; mit **Einstellungen** geht es zurück zur Konfiguration. `engine.py` enthält jetzt die vereinheitlichte Oberfläche; `engine_desktop.py` bleibt als kompatibler Starter. Der Materialviewer bleibt im zweiten Tab.
 
 ## Live-Daten: Herkunft und Bedeutung
 
-Alle drei Sekunden liest `crawledDataViewer/live_dashboard.py` die SQLite-Datenbank des aktiven Laufs unter `crawler/outputs/runs/<RUN_NAME>/crawler_state.sqlite` schreibgeschützt. Es greift *nicht* in die Datenbankoperationen des Crawlers ein.
+Alle drei Sekunden liest `crawler/crawledDataViewer/live_dashboard.py` die SQLite-Datenbank des aktiven Laufs unter `crawler/outputs/runs/<RUN_NAME>/crawler_state.sqlite` schreibgeschützt. Es greift *nicht* in die Datenbankoperationen des Crawlers ein.
 
 | KPI | Quelle | Bedeutung |
 |---|---|---|

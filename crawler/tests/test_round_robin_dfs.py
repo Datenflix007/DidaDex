@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-CRAWLER_SCRIPT = Path(__file__).resolve().parents[1] / 'crawler' / 'crawler.py'
+CRAWLER_SCRIPT = Path(__file__).resolve().parents[1] / 'crawler.py'
 
 
 def load_crawler():
