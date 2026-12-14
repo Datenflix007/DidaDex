@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "didadex"
+version = "0.1.0"
+description = "Kleine IR-Suchmaschine auf Basis von PyTerrier (CLI mit Menü)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["python-terrier>=1.0", "pandas", "ir_measures"]
+
+[project.scripts]
+didadex = "didadex.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

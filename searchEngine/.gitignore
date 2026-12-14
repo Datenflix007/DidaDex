@@ -1,0 +1,6 @@
+# erzeugt, nicht versionieren
+indices/
+didadex_state.json
+__pycache__/
+*.egg-info/
+.venv/

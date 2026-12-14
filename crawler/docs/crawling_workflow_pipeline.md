@@ -23,7 +23,7 @@ Quellkatalog kann geprüft oder erweitert werden, ohne den Crawler-Code selbst
 zu verändern.
 
 ```text
-Desktop-UI (engine.py / engine_desktop.py)
+Desktop-UI (crawler/engine.py / crawler/engine_desktop.py)
   │
   ├─ erzeugt Laufkonfiguration und Stop-Markierung
   │
@@ -41,8 +41,8 @@ crawler/crawler.py --config <JSON> --stop-file <Marker>
 
 | Pfad | Aufgabe |
 |---|---|
-| `engine.py` | Einheitliche Tkinter-Oberfläche, Konfiguration, Prozessstart, geordneter Stopp, Live-Dashboard und Viewer-Integration. |
-| `engine_desktop.py` | Kompatibler Startweg für dieselbe Oberfläche. |
+| `crawler/engine.py` | Einheitliche Tkinter-Oberfläche, Konfiguration, Prozessstart, geordneter Stopp, Live-Dashboard und Viewer-Integration. |
+| `crawler/engine_desktop.py` | Kompatibler Startweg für dieselbe Oberfläche. |
 | `crawler/crawler.py` | Ausführbare Runtime mit CLI, Validierung, Scheduler, Abruf, Extraktion, Persistenz und Export. |
 | `crawler/crawler.ipynb` | Historische Referenz; kein durch die Desktop-App ausgeführter Laufweg. |
 | `crawler/config/sources.json` | Basisquellen, erweiterte Quellen und bekannte Lizenzzuordnungen pro Site. |
@@ -59,10 +59,10 @@ Erreichbarkeit der Server.
 ### Desktop-Start
 
 ```powershell
-python engine.py
+python crawler/engine.py
 ```
 
-Alternativ startet `python engine_desktop.py` dieselbe Oberfläche. Vor dem
+Alternativ startet `python crawler/engine_desktop.py` dieselbe Oberfläche. Vor dem
 Crawl validiert die UI den Laufnamen und die Einstellungen. Anschließend
 serialisiert `crawl_config_payload()` unter anderem Profil, Seiten- und
 Zeitlimits, Workerzahl, Fachfilter, DFS-Werte sowie Crawl-Optionen in:
@@ -84,6 +84,13 @@ Nach Ende des Prozesses entfernt die Engine sowohl die temporäre
 Laufkonfiguration als auch die Stop-Markierung. Beide Dateimuster stehen in
 `.gitignore` und gehören nicht in Commits.
 
+Die Laufzeit wird im Desktop als Auswahl angeboten: 5, 10 oder 30 Minuten für
+Kurztests sowie ganze Stunden von 1 bis **60 h**. Die Engine serialisiert den
+gewählten Wert aus Kompatibilitätsgründen weiterhin als `runtime_minutes`.
+Die Profile setzen beim Wechsel nur ihre Standardwerte (TEST: 10 min,
+STANDARD: 3 h, NACHT: 12 h); `NACHT` ist kein festes 720-Minuten-Limit.
+Auch direkte Konfigurationen dürfen höchstens 3.600 Minuten enthalten.
+
 ### Direkter Start
 
 ```powershell
@@ -93,7 +100,8 @@ python crawler/crawler.py
 Ohne `--config` verwendet der Crawler das TEST-Standardprofil. Für
 automatisierte oder reproduzierbare Läufe kann eine eigene JSON-Datei mit
 `--config` angegeben werden; `--stop-file` ist der Schnittstellenweg für einen
-geordneten externen Stopp.
+geordneten externen Stopp. Für `profile.runtime_minutes` gilt ebenfalls die
+Obergrenze von 3.600 Minuten (60 Stunden).
 
 ## Ablauf der Pipeline
 
@@ -124,12 +132,17 @@ geordneten externen Stopp.
    bedeuten nicht, dass eine Binärdatei gespeichert wurde.
 7. **Laufdaten aktualisieren.** Während des Crawls entstehen
    `progress.log`, die technische Statusdatei `crawler_live.json` und die
-   Tiefen-Heatmap. Das Dashboard liest diese Daten lesend; es greift nicht in
-   den Crawlerzustand ein.
+   Tiefen-Heatmap. Die Statusdatei enthält zusätzlich eine rollierende
+   Crawlrate (URLs/h, gelesene Antwort-MiB/h, indexierte Korpus-MiB/h) und den
+   größten gemessenen Zeitanteil für `robots.txt`, Host-Pause, Lesen/Netz,
+   Verarbeitung oder Schreiben/SQLite. Das Dashboard liest diese Daten lesend;
+   es greift nicht in den Crawlerzustand ein.
 8. **Beenden und exportieren.** Bei normalem Ende, einem gesetzten
    Stop-Marker, Zeit-/Seitenlimits oder einer internen Zielkorpusgrenze endet
    der Workerpool geordnet. Anschließend exportiert die Runtime die bis dahin
-   akzeptierten Dokumente.
+   akzeptierten Dokumente und schreibt `crawl_performance.json` sowie
+   `crawl_performance.tsv` mit allen aktiven Messintervallen, den schnellsten
+   und langsamsten Raten und deren dominantem gemessenen Zeitanteil.
 
 ## Fortschritt bei zuvor zurückgestellten Seiten
 
@@ -168,6 +181,7 @@ verwenden.
 | `crawl.jsonl` | Finaler Suchkorpus mit akzeptierten, deduplizierten Dokumenten. Er enthält nicht jede abgerufene URL. |
 | `progress.log` | Fortlaufendes Crawler-Protokoll. |
 | `crawler_live.json` | Kleine Statusdatei für das Live-Dashboard, ohne Volltexte. |
+| `crawl_performance.json`, `.tsv` | Dauerhafter Leistungsbericht: aktive Zeitintervalle, URLs/h, gelesene MiB/h, Korpus-MiB/h und gemessene Zeitanteile. |
 | `depth_heatmap.html`, `.json`, `.tsv` | Persistierte Auswertung nach Host und Crawling-Tiefe. |
 | `materials/` | Optional gespeicherte Materialdateien, falls die Laufoptionen und Prüfungen dies zulassen. |
 

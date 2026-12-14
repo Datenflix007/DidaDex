@@ -1,0 +1,30 @@
+# didadex – Einstellungen (PyTerrier)
+# Pfade relativ zu diesem Ordner. Alles per CLI überschreibbar: --set sektion.feld=wert
+# Eine im Menü per Dateiauswahl gewählte Sammlung wird in didadex_state.json
+# gemerkt und hat Vorrang vor paths.collection.
+
+[paths]
+collection = "data/docs.jsonl"      # JSONL: {"docno", "title", "url", "text"}
+indices    = "indices"              # ein Unterordner pro Sammlung/Stemmer/Stoppwort-Kombi
+topics     = "data/topics.tsv"      # qid<TAB>query
+qrels      = "data/qrels.tsv"       # qid<TAB>docno<TAB>label
+
+[text]
+stemmer   = "german"    # none | porter | german | ... (German Snowball in Terrier)
+stopwords = "german"    # none | terrier (englisch) | german (eigene Liste)
+
+[retrieval]
+wmodel      = "BM25"    # BM25 | TF_IDF | DPH | PL2 | DirichletLM | Tf
+num_results = 10
+
+[retrieval.controls]
+# Terrier-Parameter, z. B. für BM25 die Längennormalisierung b:
+# c = 0.75
+
+[eval]
+metrics = ["P@5", "nDCG@5", "MAP"]
+
+[java]
+# Nur nötig, wenn JAVA_HOME nicht gesetzt ist und Java nicht gefunden wird.
+# Eine gesetzte Umgebungsvariable JAVA_HOME hat Vorrang.
+home = "C:/Program Files/Java/jdk-24"   # an den eigenen Rechner anpassen

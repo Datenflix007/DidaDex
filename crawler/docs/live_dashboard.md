@@ -5,14 +5,14 @@
 Der Tab **Crawler** hat zwei Ansichten. Vor dem Lauf ist die bestehende Konfiguration mit `TEST / STANDARD / NACHT`, Fächern, Workern und Round-Robin-DFS sichtbar. Nach **Crawler starten** wird diese Konfiguration ausgeblendet. Oben erscheinen reale Crawl-Kennzahlen, mittig die Heatmap und darunter das unveränderte, fortlaufende Terminalprotokoll.
 
 ```powershell
-python engine_desktop.py
+python crawler/engine_desktop.py
 ```
 
 Die Ansicht lässt sich während des Laufs **nicht** zurück zu den Einstellungen schalten. **Sauber stoppen & exportieren** löst denselben geordneten Stoppprozess aus wie die bisherige Engine. Nach dem Crawl bleibt das Dashboard zur Kontrolle sichtbar; mit **Einstellungen** geht es zurück zur Konfiguration. `engine.py` enthält jetzt die vereinheitlichte Oberfläche; `engine_desktop.py` bleibt als kompatibler Starter. Der Materialviewer bleibt im zweiten Tab.
 
 ## Live-Daten: Herkunft und Bedeutung
 
-Alle drei Sekunden liest `crawledDataViewer/live_dashboard.py` die SQLite-Datenbank des aktiven Laufs unter `crawler/outputs/runs/<RUN_NAME>/crawler_state.sqlite` schreibgeschützt. Es greift *nicht* in die Datenbankoperationen des Crawlers ein.
+Alle drei Sekunden liest `crawler/crawledDataViewer/live_dashboard.py` die SQLite-Datenbank des aktiven Laufs unter `crawler/outputs/runs/<RUN_NAME>/crawler_state.sqlite` schreibgeschützt. Es greift *nicht* in die Datenbankoperationen des Crawlers ein.
 
 | KPI | Quelle | Bedeutung |
 |---|---|---|
@@ -22,6 +22,7 @@ Alle drei Sekunden liest `crawledDataViewer/live_dashboard.py` die SQLite-Datenb
 | Fehler | `frontier.status=error` | Fehlerhafter Crawl-Vorgang |
 | Max. Tiefe | `crawl_depth_stats` und zugeordnetes Dokument | Höchste **beobachtete** Tiefe (kein eingestelltes Limit) |
 | Korpus (ca.) | `crawler_live.json` | Vorläufige, crawlerseitige Schätzung der JSONL-Textmenge; kein exakter Exportwert |
+| Aktuelle Crawlrate | `crawler_live.json` | Rollierendes Fenster von höchstens 60 Sekunden: abgeschlossene URLs/h, gelesene Antwort-MiB/h und neu indexierte Korpus-MiB/h |
 | Dokumenttypen | `documents.doc_type` | Tatsächlich indexierte Typen, keine manuelle Qualitätsbewertung |
 | Materiallinks | `material_links` | Erkannte Verweise; noch keine Garantie, dass die Datei heruntergeladen wurde |
 
@@ -31,13 +32,15 @@ Die Heatmap basiert ebenfalls auf SQLite: **Grün** bedeutet indexierte Dokument
 
 ## Dateien und Aktualisierung
 
-`crawler.py` erstellt zusätzlich während des Crawls spätestens etwa alle zwei Sekunden (sofern neue URLs abgearbeitet werden) die kleine Statusdatei `crawler_live.json` per atomarem Ersetzen. Sie enthält nur technische Zähler, **keine Volltexte**. Der Monitor aktualisiert alle drei Sekunden eine **separate** lokale Datei:
+`crawler.py` erstellt zusätzlich während des Crawls spätestens etwa alle zwei Sekunden (sofern neue URLs abgearbeitet werden) die kleine Statusdatei `crawler_live.json` per atomarem Ersetzen. Sie enthält nur technische Zähler, **keine Volltexte**. Die aktuelle Rate zeigt das rollierende Zeitfenster und den größten gemessenen Zeitanteil; sie ist daher ein Hinweis auf `robots.txt`, Host-Pause, Lesen/Netz, Verarbeitung oder Schreiben/SQLite, aber keine Behauptung über die Ursache auf dem Server. Der Monitor aktualisiert alle drei Sekunden eine **separate** lokale Datei:
 
 `crawler/outputs/runs/<RUN_NAME>/depth_heatmap_live.html`
 
 Die HTML-Datei ist vollständig offline lesbar, benötigt kein Streamlit, keine externen CDNs und aktualisiert sich beim Öffnen im Browser alle sechs Sekunden. Der HTML-Button ist optional; die eigentliche Heatmap bleibt **im Python-Fenster** als Tkinter-Canvas sichtbar.
 
 Die bestehenden Ausgaben des Crawlers `depth_heatmap.html`, `depth_heatmap.json`, `depth_heatmap.tsv` und `crawl.jsonl` werden **nicht ersetzt**. `depth_heatmap_live.html` ist nur eine Momentaufnahme des Monitorings.
+
+Nach dem Lauf entstehen zusätzlich `crawl_performance.json` und `crawl_performance.tsv`. Sie enthalten alle aktiven Messintervalle sowie schnellstes und langsamstes Intervall getrennt nach URL- und Korpus-Rate. Die Zeitanteile sind aggregierte Workerzeit; bei mehreren parallelen Workern können sie größer als die reale Wandzeit sein.
 
 ## Performance, Fehler und Sicherheit
 
